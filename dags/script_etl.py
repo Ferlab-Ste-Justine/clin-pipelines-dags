@@ -26,6 +26,7 @@ with DAG(
         'spark_config': Param(EtlConfig.LARGE.value, type='string', enum=[e.value for e in EtlConfig]),
         'entrypoint': Param('', type=['null', 'string']),
         'extra_args': Param([], type=['null', 'array']),
+        'dryrun': Param('no', enum=['yes', 'no'], description='Adds --dryrun, only for the scripts that support it.'),
     },
     render_template_as_native_obj=True,
     default_args={
@@ -45,14 +46,19 @@ with DAG(
     def extra_args() -> str:
         return '{{ params.extra_args or [] }}'
 
+    def dryrun() -> str:
+        return '{% if params.dryrun == "yes" %}yes{% else %}{% endif %}'
+
     @task(task_id="get_args")
-    def get_args(extra_args, entrypoint):
+    def get_args(extra_args, entrypoint, dryrun=''):
         arguments = build_etl_job_arguments(
             app_name='script_etl',
             entrypoint=entrypoint
         )
         if extra_args:
             arguments += extra_args
+        if dryrun and '--dryrun' not in arguments:
+            arguments.append('--dryrun')
         return arguments
 
     start = EmptyOperator(
@@ -60,7 +66,7 @@ with DAG(
         on_success_callback=Slack.notify_dag_start
     )
 
-    get_args_task = get_args(extra_args=extra_args(), entrypoint=entrypoint())
+    get_args_task = get_args(extra_args=extra_args(), entrypoint=entrypoint(), dryrun=dryrun())
 
     script_etl_task = SparkOperator(
         task_id='script_etl',
