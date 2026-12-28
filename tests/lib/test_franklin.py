@@ -449,6 +449,39 @@ def test_build_create_analysis_payload_for_solo_without_hpo(clin_minio, franklin
     assert payload == expected_payload
 
 
+def test_build_create_analysis_payload_for_prenatal(clin_minio, franklin_s3, trio_analysis_rows, with_vcf, load_vcfs):
+    """
+    It should use the name and the birth date of the mother for a foetus.
+    """
+    from lib.config import env, s3_franklin_bucket
+    from lib.franklin import build_create_analysis_payload, build_s3_franklin_vcf_key
+
+    vcf_key = 'post_processing/output/ensemblvep/variants.A2.snv.norm.VEP.vcf.gz'
+    trio_analysis_rows[0].update({'first_name': None, 'birth_date': None})
+    analyses = with_vcf(trio_analysis_rows, s3_franklin_bucket, vcf_key)
+    load_vcfs(franklin_s3, s3_franklin_bucket, [build_s3_franklin_vcf_key(env, 'A2', vcf_key)])
+
+    payload = build_create_analysis_payload('FM1', analyses, franklin_s3)
+
+    assert [a['sample_data']['patient_details'] for a in payload['analyses']] == [
+        {'name': 'BB-Jeanne', 'dob': '1975-01-01', 'sex': 'Male'},
+        {'name': 'Jeannot', 'dob': '1970-01-01', 'sex': 'Male'},
+        {'name': 'Jeanne', 'dob': '1975-01-01', 'sex': 'Female'},
+    ]
+
+
+def test_get_patient_details_for_prenatal_without_mother(solo_analysis_row):
+    """
+    It should fail when a foetus has no mother to take the name and the birth date from.
+    """
+    from lib.franklin import get_patient_details
+
+    solo_analysis_row.update({'first_name': None, 'birth_date': None})
+
+    with pytest.raises(AirflowFailException):
+        get_patient_details(solo_analysis_row, [solo_analysis_row])
+
+
 @pytest.mark.vpn
 def test_post_create_analysis(clin_minio, franklin_s3, trio_analysis_rows, load_vcfs, with_vcf):
     """
