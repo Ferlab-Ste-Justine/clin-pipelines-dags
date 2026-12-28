@@ -34,6 +34,7 @@ class FamilyMember(Enum):
 
 franklin_url_parts = urllib.parse.urlparse(config.franklin_url)
 family_analysis_keyword = 'family'
+foetus_name_prefix = 'BB-'
 
 
 def get_clinical_data(analysis_ids: List[str]) -> List[dict]:
@@ -394,6 +395,26 @@ def get_family_relation(aliquot_id: str, proband_aliquot_id: str, father_aliquot
         raise AirflowFailException(f'Missing relation for aliquot {aliquot_id}')
 
 
+def get_patient_details(analysis: dict, analyses: List[dict]) -> dict:
+    first_name = analysis['first_name']
+    birth_date = analysis['birth_date']
+
+    # A foetus has no name nor birth date, use the ones of the mother
+    if analysis['is_proband'] and not first_name and not birth_date:
+        mother = next((a for a in analyses if str(a['aliquot_id']) == str(analysis['mother_aliquot_id'])), None)
+        if mother is None:
+            raise AirflowFailException(
+                f'No name, birth date nor mother for aliquot {analysis["aliquot_id"]} in analysis {analysis["analysis_id"]}')
+        first_name = f'{foetus_name_prefix}{mother["first_name"]}'
+        birth_date = mother['birth_date']
+
+    return {
+        "name": first_name,
+        "dob": str(birth_date),  # date type is not JSON serializable, convert to str
+        "sex": analysis['gender']
+    }
+
+
 def build_create_analysis_payload(family_id: Optional[str], analyses: List[dict], franklin_s3: S3Hook):
     family_analyses = []
     analyses_payload = []
@@ -411,9 +432,6 @@ def build_create_analysis_payload(family_id: Optional[str], analyses: List[dict]
         aliquot_id = analysis['aliquot_id']
         vcf_key = analysis['vcf_key']
         affected_status = analysis['affected_status']
-        first_name = analysis['first_name']
-        birth_date = str(analysis['birth_date'])  # date type is not JSON serializable, convert to str
-        gender = analysis['gender']
 
         sample_name = build_sample_name(aliquot_id, analysis_id)
         sample = {
@@ -441,11 +459,7 @@ def build_create_analysis_payload(family_id: Optional[str], analyses: List[dict]
                         }
                     ],
                     "tissue_type": "Whole Blood",
-                    "patient_details": {
-                        "name": first_name,
-                        "dob": birth_date,
-                        "sex": gender
-                    }
+                    "patient_details": get_patient_details(analysis, analyses)
                 }
             })
         else:
@@ -489,8 +503,8 @@ def parse_response(res, log_body=True):
     return body
 
 
-def parse_response_json(res):
-    return json.loads(parse_response(res))
+def parse_response_json(res, log_body=True):
+    return json.loads(parse_response(res, log_body))
 
 
 def get_franklin_http_conn():
@@ -507,7 +521,7 @@ def get_franklin_token(current_token=None):
         payload = urllib.parse.urlencode({'email': config.franklin_email, 'password': config.franklin_password})
         conn.request("GET", franklin_url_parts.path + '/v1/auth/login?' + payload)
         conn.close
-        return parse_response_json(conn.getresponse())['token']
+        return parse_response_json(conn.getresponse(), log_body=False)['token']
     return current_token
 
 
